@@ -1,0 +1,1602 @@
+<!-- di terminal, masuk ke dalam folder path dan nyalakan server dengan cara python3 -m http.server 8000 agar dapat mengakses weather API-->
+
+<!DOCTYPE html>
+<html lang="id" class="dark">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Gedung PUT - PZEM Monitoring Dashboard</title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    // Konfigurasi Tailwind untuk mendukung Class-based Dark Mode
+    tailwind.config = {
+      darkMode: 'class'
+    }
+  </script>
+  <!-- FontAwesome Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <!-- MQTT.js Library -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/mqtt/4.3.7/mqtt.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap');
+
+    body {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+    }
+
+    /* Animasi berkedip lembut untuk indikator bahaya */
+    @keyframes pulse-red {
+
+      0%,
+      100% {
+        border-color: rgba(239, 68, 68, 0.4);
+        background-color: rgba(239, 68, 68, 0.05);
+      }
+
+      50% {
+        border-color: rgba(239, 68, 68, 1);
+        background-color: rgba(239, 68, 68, 0.2);
+      }
+    }
+
+    .alert-active {
+      animation: pulse-red 1.5s infinite;
+      border-width: 1.5px !important;
+    }
+  </style>
+</head>
+
+<body
+  class="bg-slate-50 text-slate-900 dark:bg-slate-900 dark:text-slate-100 min-h-screen flex flex-col justify-between transition-colors duration-300">
+
+  <!-- Container untuk Notification Toast (Kustom, Tanpa Alert Box Bawaan Browser) -->
+  <div id="toast-container" class="fixed top-24 right-4 z-50 space-y-2 max-w-sm w-full pointer-events-none"></div>
+
+  <!-- Header -->
+  <header
+    class="border-b border-slate-200 bg-white/80 dark:border-slate-800 dark:bg-slate-900/80 backdrop-blur sticky top-0 z-40 transition-colors duration-300">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <div class="p-2 bg-indigo-600 rounded-lg text-white">
+          <i class="fa-solid fa-bolt text-xl animate-pulse"></i>
+        </div>
+        <div>
+          <h1 class="text-lg font-bold tracking-tight">MONITORING PLTS PNB</h1>
+          <p class="text-xs text-slate-500 dark:text-slate-400">Penelitian DIPA Institusi 2026</p>
+        </div>
+      </div>
+
+      <!-- Kontrol & Status -->
+      <div class="flex items-center gap-3">
+        <!-- Pilihan Tema Terang / Redup -->
+        <button onclick="toggleTheme()" id="theme-toggle"
+          class="p-2 rounded-xl border border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-750 transition"
+          title="Ubah Tampilan">
+          <i id="theme-icon" class="fa-solid fa-moon mr-2 text-sm"></i><span id="theme-text"
+            class="text-xs font-semibold">Redup</span>
+        </button>
+
+        <!-- Status Koneksi -->
+        <div
+          class="flex items-center gap-2 bg-slate-100 border border-slate-200 dark:bg-slate-800/80 px-4 py-2 rounded-full dark:border-slate-700 transition-colors duration-300">
+          <span id="status-dot" class="h-2.5 w-2.5 rounded-full bg-yellow-500 animate-ping"></span>
+          <span id="status-text"
+            class="text-xs font-semibold text-slate-600 dark:text-slate-300">Menghubungkan...</span>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Navigation Tabs -->
+  <div
+    class="bg-slate-100/50 border-b border-slate-200/60 dark:bg-slate-950/40 dark:border-slate-800/60 py-2 transition-colors duration-300">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <div class="flex gap-2">
+        <button onclick="switchTab('dashboard-tab')" id="btn-dashboard-tab"
+          class="px-4 py-2 rounded-lg text-sm font-semibold transition bg-indigo-600 text-white">
+          <i class="fa-solid fa-chart-line mr-2"></i>Dashboard Utama
+        </button>
+        <button onclick="switchTab('setpoint-tab')" id="btn-setpoint-tab"
+          class="px-4 py-2 rounded-lg text-sm font-semibold transition text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100">
+          <i class="fa-solid fa-sliders mr-2"></i>Atur Set Point
+        </button>
+        <button onclick="switchTab('logger-tab')" id="btn-logger-tab"
+          class="px-4 py-2 rounded-lg text-sm font-semibold transition text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100">
+          <i class="fa-solid fa-file-csv mr-2"></i>Data Logger (CSV)
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main Content -->
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex-grow w-full space-y-8">
+
+    <!-- ================= TAB 1: DASHBOARD UTAMA ================= -->
+    <div id="tab-content-dashboard" class="space-y-8">
+      <!-- Bagian 1: Informasi Broker & Status Payload -->
+      <section class="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <div
+          class="bg-white border border-slate-200 dark:bg-slate-800/50 dark:border-slate-700/60 p-5 rounded-2xl flex items-center gap-4 shadow-sm transition-colors duration-300">
+          <div class="p-4 bg-indigo-500/10 text-indigo-500 dark:text-indigo-400 rounded-xl">
+            <i class="fa-solid fa-network-wired text-2xl"></i>
+          </div>
+          <div class="min-w-0 flex-1">
+            <p class="text-xs text-slate-500 dark:text-slate-400 font-medium">Broker MQTT (WSS)</p>
+            <p class="text-sm font-semibold truncate text-slate-800 dark:text-slate-200"
+              title="5f74dbb99b9944948c4b8950d01dad41.s1.eu.hivemq.cloud:8884">
+              5f74dbb99b9944948c4b8950d01dad41.s1.eu.hivemq.cloud:8884</p>
+          </div>
+        </div>
+        <div
+          class="bg-white border border-slate-200 dark:bg-slate-800/50 dark:border-slate-700/60 p-5 rounded-2xl flex items-center gap-4 shadow-sm transition-colors duration-300">
+          <div class="p-4 bg-emerald-500/10 text-emerald-500 dark:text-emerald-400 rounded-xl">
+            <i class="fa-solid fa-hashtag text-2xl"></i>
+          </div>
+          <div>
+            <p class="text-xs text-slate-500 dark:text-slate-400 font-medium">Topic Subscribed</p>
+            <p class="text-sm font-semibold text-slate-800 dark:text-slate-200">iot/pzem</p>
+          </div>
+        </div>
+        <div
+          class="bg-white border border-slate-200 dark:bg-slate-800/50 dark:border-slate-700/60 p-5 rounded-2xl flex items-center gap-4 shadow-sm transition-colors duration-300">
+          <div class="p-4 bg-sky-500/10 text-sky-500 dark:text-sky-400 rounded-xl">
+            <i class="fa-solid fa-clock text-2xl"></i>
+          </div>
+          <div>
+            <p class="text-xs text-slate-500 dark:text-slate-400 font-medium">Update Terakhir</p>
+            <p id="last-update" class="text-sm font-semibold text-slate-800 dark:text-slate-200">-</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Bagian 2: Panel Monitoring Sensor AC (PZEM-016) -->
+      <section class="space-y-4">
+        <div
+          class="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-2 transition-colors duration-300">
+          <div class="flex items-center gap-2">
+            <span
+              class="px-2.5 py-1 text-xs font-bold bg-amber-500/10 text-amber-500 dark:text-amber-400 rounded-md border border-amber-500/20">AC
+              SENSOR</span>
+            <h2 class="text-lg font-bold text-slate-800 dark:text-slate-200">PZEM-016 (Address 1)</h2>
+          </div>
+          <span id="ac-status-badge"
+            class="px-2 py-0.5 text-xs font-semibold rounded-full bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400 transition-colors duration-300">Offline</span>
+        </div>
+
+        <!-- Grid Cards AC -->
+        <div class="grid grid-cols-2 lg:grid-cols-6 gap-4">
+          <!-- Tegangan AC -->
+          <div id="card-ac-v"
+            class="bg-white border border-slate-200 dark:bg-slate-800/40 dark:border-slate-700/40 p-4 rounded-2xl space-y-2 shadow-sm transition-colors duration-305">
+            <div class="flex justify-between items-center text-slate-500 dark:text-slate-400 text-xs">
+              <span>Tegangan</span>
+              <i class="fa-solid fa-plug text-amber-500"></i>
+            </div>
+            <div class="flex items-baseline gap-1">
+              <span id="ac-v" class="text-2xl font-bold text-slate-800 dark:text-slate-100">0.0</span>
+              <span class="text-xs text-slate-500 dark:text-slate-400">V</span>
+            </div>
+          </div>
+          <!-- Arus AC -->
+          <div id="card-ac-i"
+            class="bg-white border border-slate-200 dark:bg-slate-800/40 dark:border-slate-700/40 p-4 rounded-2xl space-y-2 shadow-sm transition-colors duration-305">
+            <div class="flex justify-between items-center text-slate-500 dark:text-slate-400 text-xs">
+              <span>Arus</span>
+              <i class="fa-solid fa-arrow-right-arrow-left text-teal-500 dark:text-teal-400"></i>
+            </div>
+            <div class="flex items-baseline gap-1">
+              <span id="ac-i" class="text-2xl font-bold text-slate-800 dark:text-slate-100">0.000</span>
+              <span class="text-xs text-slate-500 dark:text-slate-400">A</span>
+            </div>
+          </div>
+          <!-- Daya AC -->
+          <div id="card-ac-p"
+            class="bg-white border border-slate-200 dark:bg-slate-800/40 dark:border-slate-700/40 p-4 rounded-2xl space-y-2 shadow-sm transition-colors duration-305">
+            <div class="flex justify-between items-center text-slate-500 dark:text-slate-400 text-xs">
+              <span>Daya</span>
+              <i class="fa-solid fa-gauge-high text-rose-500"></i>
+            </div>
+            <div class="flex items-baseline gap-1">
+              <span id="ac-p" class="text-2xl font-bold text-slate-800 dark:text-slate-100">0.0</span>
+              <span class="text-xs text-slate-500 dark:text-slate-400">W</span>
+            </div>
+          </div>
+          <!-- Energi AC -->
+          <div
+            class="bg-white border border-slate-200 dark:bg-slate-800/40 dark:border-slate-700/40 p-4 rounded-2xl space-y-2 shadow-sm transition-colors duration-300">
+            <div class="flex justify-between items-center text-slate-500 dark:text-slate-400 text-xs">
+              <span>Energi</span>
+              <i class="fa-solid fa-battery-three-quarters text-emerald-500 dark:text-emerald-400"></i>
+            </div>
+            <div class="flex items-baseline gap-1">
+              <span id="ac-e" class="text-2xl font-bold text-slate-800 dark:text-slate-100">0</span>
+              <span class="text-xs text-slate-500 dark:text-slate-400">Wh</span>
+            </div>
+          </div>
+          <!-- Frekuensi -->
+          <div
+            class="bg-white border border-slate-200 dark:bg-slate-800/40 dark:border-slate-700/40 p-4 rounded-2xl space-y-2 shadow-sm transition-colors duration-300">
+            <div class="flex justify-between items-center text-slate-500 dark:text-slate-400 text-xs">
+              <span>Frekuensi</span>
+              <i class="fa-solid fa-wave-square text-sky-500 dark:text-sky-400"></i>
+            </div>
+            <div class="flex items-baseline gap-1">
+              <span id="ac-f" class="text-2xl font-bold text-slate-800 dark:text-slate-100">0.0</span>
+              <span class="text-xs text-slate-500 dark:text-slate-400">Hz</span>
+            </div>
+          </div>
+          <!-- Power Factor -->
+          <div
+            class="bg-white border border-slate-200 dark:bg-slate-800/40 dark:border-slate-700/40 p-4 rounded-2xl space-y-2 shadow-sm transition-colors duration-300">
+            <div class="flex justify-between items-center text-slate-500 dark:text-slate-400 text-xs">
+              <span>Power Factor</span>
+              <i class="fa-solid fa-percent text-purple-500 dark:text-purple-400"></i>
+            </div>
+            <div class="flex items-baseline gap-1">
+              <span id="ac-pf" class="text-2xl font-bold text-slate-800 dark:text-slate-100">0.00</span>
+              <span class="text-xs text-slate-500 dark:text-slate-400">PF</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Bagian 3: Panel Monitoring Sensor DC (PZEM-017) -->
+      <section class="space-y-4">
+        <div
+          class="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-2 transition-colors duration-300">
+          <div class="flex items-center gap-2">
+            <span
+              class="px-2.5 py-1 text-xs font-bold bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 rounded-md border border-indigo-500/20">DC
+              SENSOR</span>
+            <h2 class="text-lg font-bold text-slate-800 dark:text-slate-200">PZEM-017 (Address 2)</h2>
+          </div>
+          <span id="dc-status-badge"
+            class="px-2 py-0.5 text-xs font-semibold rounded-full bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400 transition-colors duration-300">Offline</span>
+        </div>
+
+        <!-- Grid Cards DC -->
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <!-- Tegangan DC -->
+          <div id="card-dc-v"
+            class="bg-white border border-slate-200 dark:bg-slate-800/40 dark:border-slate-700/40 p-4 rounded-2xl space-y-2 shadow-sm transition-colors duration-305">
+            <div class="flex justify-between items-center text-slate-500 dark:text-slate-400 text-xs">
+              <span>Tegangan DC</span>
+              <i class="fa-solid fa-car-battery text-amber-500 dark:text-amber-400"></i>
+            </div>
+            <div class="flex items-baseline gap-1">
+              <span id="dc-v" class="text-2xl font-bold text-slate-800 dark:text-slate-100">0.00</span>
+              <span class="text-xs text-slate-500 dark:text-slate-400">V</span>
+            </div>
+          </div>
+          <!-- Arus DC -->
+          <div id="card-dc-i"
+            class="bg-white border border-slate-200 dark:bg-slate-800/40 dark:border-slate-700/40 p-4 rounded-2xl space-y-2 shadow-sm transition-colors duration-305">
+            <div class="flex justify-between items-center text-slate-500 dark:text-slate-400 text-xs">
+              <span>Arus DC</span>
+              <i class="fa-solid fa-arrow-right-arrow-left text-teal-500 dark:text-teal-400"></i>
+            </div>
+            <div class="flex items-baseline gap-1">
+              <span id="dc-i" class="text-2xl font-bold text-slate-800 dark:text-slate-100">0.00</span>
+              <span class="text-xs text-slate-500 dark:text-slate-400">A</span>
+            </div>
+          </div>
+          <!-- Daya DC -->
+          <div id="card-dc-p"
+            class="bg-white border border-slate-200 dark:bg-slate-800/40 dark:border-slate-700/40 p-4 rounded-2xl space-y-2 shadow-sm transition-colors duration-305">
+            <div class="flex justify-between items-center text-slate-500 dark:text-slate-400 text-xs">
+              <span>Daya DC</span>
+              <i class="fa-solid fa-gauge-high text-rose-500"></i>
+            </div>
+            <div class="flex items-baseline gap-1">
+              <span id="dc-p" class="text-2xl font-bold text-slate-800 dark:text-slate-100">0.0</span>
+              <span class="text-xs text-slate-500 dark:text-slate-400">W</span>
+            </div>
+          </div>
+          <!-- Energi DC -->
+          <div
+            class="bg-white border border-slate-200 dark:bg-slate-800/40 dark:border-slate-700/40 p-4 rounded-2xl space-y-2 shadow-sm transition-colors duration-300">
+            <div class="flex justify-between items-center text-slate-500 dark:text-slate-400 text-xs">
+              <span>Energi DC</span>
+              <i class="fa-solid fa-battery-three-quarters text-emerald-500 dark:text-emerald-400"></i>
+            </div>
+            <div class="flex items-baseline gap-1">
+              <span id="dc-e" class="text-2xl font-bold text-slate-800 dark:text-slate-100">0</span>
+              <span class="text-xs text-slate-500 dark:text-slate-400">Wh</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Bagian 4: Kondisi Lingkungan Lokasi PLTS -->
+      <section class="space-y-4">
+        <div
+          class="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-2 transition-colors duration-300">
+          <div class="flex items-center gap-2">
+            <span
+              class="px-2.5 py-1 text-xs font-bold bg-sky-500/10 text-sky-600 dark:text-sky-400 rounded-md border border-sky-500/20">
+              WEATHER API
+            </span>
+            <h2 class="text-lg font-bold text-slate-800 dark:text-slate-200">
+              Kondisi Lingkungan Sekitar PLTS
+            </h2>
+          </div>
+          <span id="weather-status-badge"
+            class="px-2 py-0.5 text-xs font-semibold rounded-full bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400 transition-colors duration-300">
+            Memuat...
+          </span>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <!-- Suhu Udara -->
+          <div
+            class="bg-white border border-slate-200 dark:bg-slate-800/40 dark:border-slate-700/40 p-5 rounded-2xl shadow-sm transition-colors duration-300">
+            <div class="flex items-center justify-between">
+              <div>
+                <p class="text-xs text-slate-500 dark:text-slate-400 font-medium">
+                  Suhu Udara
+                </p>
+                <div class="flex items-baseline gap-1 mt-2">
+                  <span id="weather-temp" class="text-3xl font-bold text-slate-800 dark:text-slate-100">
+                    --
+                  </span>
+                  <span class="text-sm text-slate-500 dark:text-slate-400">
+                    °C
+                  </span>
+                </div>
+              </div>
+              <div class="h-14 w-14 rounded-xl bg-rose-500/10 text-rose-500 flex items-center justify-center">
+                <i class="fa-solid fa-temperature-half text-2xl"></i>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tutupan Awan -->
+          <div
+            class="bg-white border border-slate-200 dark:bg-slate-800/40 dark:border-slate-700/40 p-5 rounded-2xl shadow-sm transition-colors duration-300">
+            <div class="flex items-center justify-between">
+              <div>
+                <p class="text-xs text-slate-500 dark:text-slate-400 font-medium">
+                  Tutupan Awan
+                </p>
+                <div class="flex items-baseline gap-1 mt-2">
+                  <span id="weather-cloud" class="text-3xl font-bold text-slate-800 dark:text-slate-100">
+                    --
+                  </span>
+                  <span class="text-sm text-slate-500 dark:text-slate-400">
+                    %
+                  </span>
+                </div>
+              </div>
+              <div
+                class="h-14 w-14 rounded-xl bg-slate-500/10 text-slate-500 dark:text-slate-400 flex items-center justify-center">
+                <i class="fa-solid fa-cloud text-2xl"></i>
+              </div>
+            </div>
+          </div>
+
+          <!-- Radiasi Matahari -->
+          <div
+            class="bg-white border border-slate-200 dark:bg-slate-800/40 dark:border-slate-700/40 p-5 rounded-2xl shadow-sm transition-colors duration-300">
+            <div class="flex items-center justify-between">
+              <div>
+                <p class="text-xs text-slate-500 dark:text-slate-400 font-medium">
+                  Radiasi Matahari
+                </p>
+                <div class="flex items-baseline gap-1 mt-2">
+                  <span id="weather-radiation" class="text-3xl font-bold text-slate-800 dark:text-slate-100">
+                    --
+                  </span>
+                  <span class="text-sm text-slate-500 dark:text-slate-400">
+                    W/m²
+                  </span>
+                </div>
+              </div>
+              <div class="h-14 w-14 rounded-xl bg-amber-500/10 text-amber-500 flex items-center justify-center">
+                <i class="fa-solid fa-sun text-2xl"></i>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Footer Weather -->
+        <div
+          class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+          <span>
+            <i class="fa-solid fa-location-dot mr-1.5"></i>
+            PLTS Politeknik Negeri Bali
+          </span>
+          <span>
+            <i class="fa-solid fa-rotate mr-1.5"></i>
+            Update data:
+            <strong id="weather-last-update" class="text-slate-700 dark:text-slate-300">
+              -
+            </strong>
+          </span>
+          <span>
+            Data:
+            <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer"
+              class="text-sky-600 dark:text-sky-400 hover:underline font-semibold">
+              Open-Meteo
+            </a>
+          </span>
+        </div>
+      </section>
+
+      <!-- Bagian 4: Grafik Kinerja Real-time -->
+      <section class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <!-- Grafik Tegangan -->
+        <div
+          class="bg-white border border-slate-200 dark:bg-slate-800/30 dark:border-slate-700/50 p-5 rounded-2xl space-y-4 shadow-sm transition-colors duration-300">
+          <h3 class="text-sm font-bold text-slate-700 dark:text-slate-300 flex items-center gap-2">
+            <i class="fa-solid fa-chart-line text-indigo-500"></i> Grafik Tegangan (V)
+          </h3>
+          <div class="h-64">
+            <canvas id="voltageChart"></canvas>
+          </div>
+        </div>
+
+        <!-- Grafik Daya -->
+        <div
+          class="bg-white border border-slate-200 dark:bg-slate-800/30 dark:border-slate-700/50 p-5 rounded-2xl space-y-4 shadow-sm transition-colors duration-300">
+          <h3 class="text-sm font-bold text-slate-700 dark:text-slate-300 flex items-center gap-2">
+            <i class="fa-solid fa-chart-bar text-rose-500"></i> Grafik Daya (W)
+          </h3>
+          <div class="h-64">
+            <canvas id="powerChart"></canvas>
+          </div>
+        </div>
+      </section>
+
+      <!-- Bagian 5: Log Data JSON Terkini -->
+      <section
+        class="bg-white border border-slate-200 dark:bg-slate-800/30 dark:border-slate-700/50 p-5 rounded-2xl space-y-3 shadow-sm transition-colors duration-300">
+        <div class="flex justify-between items-center">
+          <h3 class="text-sm font-bold text-slate-700 dark:text-slate-300 flex items-center gap-2">
+            <i class="fa-solid fa-terminal text-slate-500 dark:text-slate-400"></i> Log Payload MQTT Terbaru
+          </h3>
+          <button onclick="clearLogs()"
+            class="text-xs text-slate-500 dark:text-slate-400 hover:text-rose-500 transition font-semibold">Hapus
+            Log</button>
+        </div>
+        <div id="mqtt-logs"
+          class="bg-slate-950 p-4 rounded-xl font-mono text-xs text-emerald-400 overflow-y-auto max-h-48 space-y-1.5 border border-slate-200 dark:border-slate-800">
+          <div class="text-slate-500">// Menunggu payload data masuk dari ESP32...</div>
+        </div>
+      </section>
+    </div>
+
+    <!-- ================= TAB 2: PENGATURAN SET POINT ================= -->
+    <div id="tab-content-setpoint" class="hidden space-y-6">
+      <div class="border-b border-slate-200 dark:border-slate-800 pb-3 transition-colors duration-300">
+        <h2 class="text-xl font-bold text-slate-800 dark:text-slate-100"><i
+            class="fa-solid fa-sliders mr-2 text-indigo-500"></i>Konfigurasi Alarm Set Point</h2>
+        <p class="text-sm text-slate-500 dark:text-slate-400">Tentukan batas parameter operasional. Jika batas ini
+          terlampaui, sistem akan memberikan peringatan visual.</p>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-8">
+        <!-- Setpoint PZEM-016 (AC) -->
+        <div
+          class="bg-white border border-slate-200 dark:bg-slate-800/40 dark:border-slate-700/50 p-6 rounded-2xl space-y-5 shadow-sm transition-colors duration-300">
+          <div class="flex items-center gap-2 border-b border-slate-200 dark:border-slate-700/60 pb-2">
+            <span class="p-1.5 bg-amber-500/10 text-amber-600 dark:text-amber-400 rounded-lg text-sm"><i
+                class="fa-solid fa-plug"></i></span>
+            <h3 class="font-bold text-slate-800 dark:text-slate-200">Set Point AC (PZEM-016)</h3>
+          </div>
+
+          <div class="space-y-4">
+            <div class="grid grid-cols-2 gap-4">
+              <div>
+                <label class="block text-xs text-slate-500 dark:text-slate-400 mb-1">Tegangan Min (V)</label>
+                <input type="number" id="sp-ac-v-min" step="0.1"
+                  class="w-full bg-slate-50 border border-slate-200 dark:bg-slate-900 dark:border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-800 dark:text-slate-200 focus:outline-none focus:border-indigo-500 transition">
+              </div>
+              <div>
+                <label class="block text-xs text-slate-500 dark:text-slate-400 mb-1">Tegangan Max (V)</label>
+                <input type="number" id="sp-ac-v-max" step="0.1"
+                  class="w-full bg-slate-50 border border-slate-200 dark:bg-slate-900 dark:border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-800 dark:text-slate-200 focus:outline-none focus:border-indigo-500 transition">
+              </div>
+            </div>
+
+            <div>
+              <label class="block text-xs text-slate-500 dark:text-slate-400 mb-1">Arus Maksimum (A)</label>
+              <input type="number" id="sp-ac-i-max" step="0.001"
+                class="w-full bg-slate-50 border border-slate-200 dark:bg-slate-900 dark:border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-800 dark:text-slate-200 focus:outline-none focus:border-indigo-500 transition">
+            </div>
+
+            <div>
+              <label class="block text-xs text-slate-500 dark:text-slate-400 mb-1">Daya Maksimum (W)</label>
+              <input type="number" id="sp-ac-p-max" step="0.1"
+                class="w-full bg-slate-50 border border-slate-200 dark:bg-slate-900 dark:border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-800 dark:text-slate-200 focus:outline-none focus:border-indigo-500 transition">
+            </div>
+          </div>
+        </div>
+
+        <!-- Setpoint PZEM-017 (DC) -->
+        <div
+          class="bg-white border border-slate-200 dark:bg-slate-800/40 dark:border-slate-700/50 p-6 rounded-2xl space-y-5 shadow-sm transition-colors duration-300">
+          <div class="flex items-center gap-2 border-b border-slate-200 dark:border-slate-700/60 pb-2">
+            <span class="p-1.5 bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 rounded-lg text-sm"><i
+                class="fa-solid fa-car-battery"></i></span>
+            <h3 class="font-bold text-slate-800 dark:text-slate-200">Set Point DC (PZEM-017)</h3>
+          </div>
+
+          <div class="space-y-4">
+            <div class="grid grid-cols-2 gap-4">
+              <div>
+                <label class="block text-xs text-slate-500 dark:text-slate-400 mb-1">Tegangan Min (V)</label>
+                <input type="number" id="sp-dc-v-min" step="0.01"
+                  class="w-full bg-slate-50 border border-slate-200 dark:bg-slate-900 dark:border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-800 dark:text-slate-200 focus:outline-none focus:border-indigo-500 transition">
+              </div>
+              <div>
+                <label class="block text-xs text-slate-500 dark:text-slate-400 mb-1">Tegangan Max (V)</label>
+                <input type="number" id="sp-dc-v-max" step="0.01"
+                  class="w-full bg-slate-50 border border-slate-200 dark:bg-slate-900 dark:border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-800 dark:text-slate-200 focus:outline-none focus:border-indigo-500 transition">
+              </div>
+            </div>
+
+            <div>
+              <label class="block text-xs text-slate-500 dark:text-slate-400 mb-1">Arus Maksimum (A)</label>
+              <input type="number" id="sp-dc-i-max" step="0.01"
+                class="w-full bg-slate-50 border border-slate-200 dark:bg-slate-900 dark:border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-800 dark:text-slate-200 focus:outline-none focus:border-indigo-500 transition">
+            </div>
+
+            <div>
+              <label class="block text-xs text-slate-500 dark:text-slate-400 mb-1">Daya Maksimum (W)</label>
+              <input type="number" id="sp-dc-p-max" step="0.1"
+                class="w-full bg-slate-50 border border-slate-200 dark:bg-slate-900 dark:border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-800 dark:text-slate-200 focus:outline-none focus:border-indigo-500 transition">
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="flex justify-end gap-3 pt-4">
+        <button onclick="resetSetpoints()"
+          class="px-5 py-2.5 bg-slate-200 hover:bg-slate-300 text-slate-800 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 rounded-xl text-sm font-semibold transition">
+          Reset Default
+        </button>
+        <button onclick="saveSetpoints()"
+          class="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-sm font-semibold transition flex items-center gap-2">
+          <i class="fa-solid fa-floppy-disk"></i> Simpan Konfigurasi
+        </button>
+      </div>
+    </div>
+
+
+    <!-- ================= TAB 3: DATA LOGGER & CSV ================= -->
+    <div id="tab-content-logger" class="hidden space-y-6">
+
+      <div
+        class="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4 transition-colors duration-300">
+
+        <div>
+          <h2 class="text-xl font-bold text-slate-800 dark:text-slate-100">
+            <i class="fa-solid fa-database mr-2 text-emerald-500 dark:text-emerald-400"></i>
+            Data Logger Internal
+          </h2>
+
+          <p class="text-sm text-slate-500 dark:text-slate-400">
+            Pencatatan data berkala di dalam memori lokal browser.
+            Data dapat diekspor langsung ke spreadsheet.
+          </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-3">
+          <div
+            class="flex items-center gap-2 bg-slate-100 border border-slate-200 dark:bg-slate-800 dark:border-slate-700 px-3 py-2 rounded-xl transition-colors duration-300">
+            <span class="text-xs text-slate-500 dark:text-slate-400 font-medium">
+              <i class="fa-solid fa-clock mr-1.5"></i>
+              Interval:
+            </span>
+            <select id="log-interval"
+              class="bg-transparent border-none text-xs text-slate-800 dark:text-slate-200 font-bold focus:outline-none cursor-pointer">
+              <option value="0" class="bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200">
+                Setiap Data Masuk
+              </option>
+              <option value="5000" class="bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200">
+                Setiap 5 Detik
+              </option>
+              <option value="10000" class="bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200">
+                Setiap 10 Detik
+              </option>
+              <option value="30000" class="bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200">
+                Setiap 30 Detik
+              </option>
+              <option value="60000" class="bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200" selected>
+                Setiap 1 Menit
+              </option>
+            </select>
+          </div>
+
+          <button onclick="clearLoggedTable()"
+            class="px-4 py-2 bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 rounded-xl text-xs font-semibold transition flex items-center gap-1.5">
+
+            <i class="fa-solid fa-trash-can"></i>
+            Hapus Log
+          </button>
+
+          <button onclick="exportToCSV()"
+            class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-semibold transition flex items-center gap-1.5 shadow-sm">
+
+            <i class="fa-solid fa-file-arrow-down"></i>
+            Unduh File CSV
+          </button>
+
+        </div>
+      </div>
+
+
+      <div class="flex justify-between items-center text-xs text-slate-500 dark:text-slate-400">
+
+        <span>
+          Kapasitas penyimpanan:
+          <strong id="log-count" class="text-indigo-500 dark:text-indigo-400">
+            0
+          </strong>
+          entri direkam.
+        </span>
+
+        <span>
+          Format Ekspor: standar RFC 4180 (.csv)
+        </span>
+
+      </div>
+
+
+      <!-- TABEL LOGGER -->
+      <div
+        class="bg-white dark:bg-slate-850 border border-slate-200 dark:border-slate-700/60 rounded-2xl overflow-hidden shadow-sm transition-colors duration-300">
+
+        <div class="overflow-x-auto max-h-[500px]">
+
+          <table class="w-full text-left text-xs text-slate-700 dark:text-slate-300 border-collapse">
+
+            <thead
+              class="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 font-semibold uppercase tracking-wider sticky top-0 z-10 border-b border-slate-200 dark:border-slate-700">
+
+              <tr>
+
+                <th class="px-4 py-3">Timestamp</th>
+
+                <th class="px-4 py-3 text-amber-600 dark:text-amber-400">
+                  Tegangan AC (V)
+                </th>
+
+                <th class="px-4 py-3 text-amber-600 dark:text-amber-400">
+                  Arus AC (A)
+                </th>
+
+                <th class="px-4 py-3 text-amber-600 dark:text-amber-400">
+                  Daya AC (W)
+                </th>
+
+                <th class="px-4 py-3 text-amber-600 dark:text-amber-400">
+                  Energi AC (Wh)
+                </th>
+
+                <th class="px-4 py-3 text-indigo-600 dark:text-indigo-400">
+                  Tegangan DC (V)
+                </th>
+
+                <th class="px-4 py-3 text-indigo-600 dark:text-indigo-400">
+                  Arus DC (A)
+                </th>
+
+                <th class="px-4 py-3 text-indigo-600 dark:text-indigo-400">
+                  Daya DC (W)
+                </th>
+
+                <th class="px-4 py-3 text-indigo-600 dark:text-indigo-400">
+                  Energi DC (Wh)
+                </th>
+
+                <th class="px-4 py-3 text-rose-600 dark:text-rose-400">
+                  Suhu (°C)
+                </th>
+
+                <th class="px-4 py-3">
+                  Tutupan Awan (%)
+                </th>
+
+                <th class="px-4 py-3 text-amber-600 dark:text-amber-400">
+                  Radiasi (W/m²)
+                </th>
+
+                <th class="px-4 py-3 text-center">
+                  Alarm
+                </th>
+
+              </tr>
+
+            </thead>
+
+            <tbody id="logger-table-body" class="divide-y divide-slate-200 dark:divide-slate-800">
+
+              <tr>
+                <td colspan="13" class="px-4 py-8 text-center text-slate-400 dark:text-slate-500">
+
+                  // Belum ada data log yang disimpan.
+                  Menunggu interval perekaman...
+
+                </td>
+              </tr>
+
+            </tbody>
+
+          </table>
+
+        </div>
+
+      </div>
+
+    </div>
+
+  </main>
+
+  <!-- Footer -->
+  <footer
+    class="border-t border-slate-200 bg-white/60 dark:border-slate-800 dark:bg-slate-900/60 py-4 mt-8 transition-colors duration-300">
+    <div class="max-w-7xl mx-auto px-4 text-center text-xs text-slate-500 dark:text-slate-400">
+      &copy; 2026 Gedung PUT Monitoring. Diintegrasikan secara aman menggunakan MQTT over WebSockets.
+    </div>
+  </footer>
+
+  <!-- Web Logic Script -->
+  <script>
+    // --- MANAJEMEN TEMA (TERANG / REDUP) ---
+    function initTheme() {
+      const storedTheme = localStorage.getItem('pzem_theme');
+      const isDark = (storedTheme === 'dark' || !storedTheme); // Default ke dark/redup jika kosong
+
+      const htmlEl = document.documentElement;
+      const themeIcon = document.getElementById('theme-icon');
+      const themeText = document.getElementById('theme-text');
+
+      if (isDark) {
+        htmlEl.classList.add('dark');
+        themeIcon.className = "fa-solid fa-moon mr-2 text-sm";
+        themeText.innerText = "Redup";
+      } else {
+        htmlEl.classList.remove('dark');
+        themeIcon.className = "fa-solid fa-sun mr-2 text-sm";
+        themeText.innerText = "Terang";
+      }
+
+      // Terapkan penyesuaian warna grafik jika grafik sudah diinisialisasi
+      if (window.voltageChart && window.powerChart) {
+        applyChartTheme(isDark);
+      }
+    }
+
+    function toggleTheme() {
+      const isDark = document.documentElement.classList.toggle('dark');
+      localStorage.setItem('pzem_theme', isDark ? 'dark' : 'light');
+
+      const themeIcon = document.getElementById('theme-icon');
+      const themeText = document.getElementById('theme-text');
+
+      if (isDark) {
+        themeIcon.className = "fa-solid fa-moon mr-2 text-sm";
+        themeText.innerText = "Redup";
+        showToast('Mode Redup Aktif', 'Tampilan beralih ke mode gelap yang nyaman untuk malam hari.', 'info');
+      } else {
+        themeIcon.className = "fa-solid fa-sun mr-2 text-sm";
+        themeText.innerText = "Terang";
+        showToast('Mode Terang Aktif', 'Tampilan beralih ke mode terang yang kontras dan jelas.', 'info');
+      }
+
+      applyChartTheme(isDark);
+    }
+
+    // Mengubah konfigurasi grid & teks pada Chart.js secara dinamis sesuai tema aktif
+    function applyChartTheme(isDark) {
+      const gridColor = isDark ? '#334155' : '#e2e8f0';
+      const tickColor = isDark ? '#94a3b8' : '#475569';
+      const legendColor = isDark ? '#94a3b8' : '#475569';
+
+      [voltageChart, powerChart].forEach(chart => {
+        chart.options.scales.x.grid.color = gridColor;
+        chart.options.scales.y.grid.color = gridColor;
+        chart.options.scales.x.ticks.color = tickColor;
+        chart.options.scales.y.ticks.color = tickColor;
+        chart.options.plugins.legend.labels.color = legendColor;
+        chart.update();
+      });
+    }
+
+    // --- KONFIGURASI MQTT ---
+    const brokerHost = '5f74dbb99b9944948c4b8950d01dad41.s1.eu.hivemq.cloud';
+    const brokerPort = 8884; // Port Secure WebSockets default dari HiveMQ (WSS)
+    const path = '/mqtt';
+    const username = 'Rakaardana67';
+    const password = 'Utamon123';
+    const topic = 'iot/pzem';
+
+    // Status UI elements
+    const statusDot = document.getElementById('status-dot');
+    const statusText = document.getElementById('status-text');
+    const lastUpdate = document.getElementById('last-update');
+    const logContainer = document.getElementById('mqtt-logs');
+
+    // --- STRUKTUR SET POINT (DEFAULT) ---
+    let setpoints = {
+      ac_v_min: 200,
+      ac_v_max: 240,
+      ac_i_max: 10,
+      ac_p_max: 2200,
+      dc_v_min: 10,
+      dc_v_max: 30,
+      dc_i_max: 5,
+      dc_p_max: 150
+    };
+
+    // Array Log Data CSV
+    let logHistory = [];
+    let lastLoggedTimestamp = 0;
+
+    // Menampung alarm aktif agar tidak menumpuk notifikasinya
+    let activeAlerts = {
+      ac_v_min: false, ac_v_max: false, ac_i_max: false, ac_p_max: false,
+      dc_v_min: false, dc_v_max: false, dc_i_max: false, dc_p_max: false
+    };
+
+    // Muat setpoint lama dari localStorage jika ada
+    function loadSetpoints() {
+      const stored = localStorage.getItem('pzem_setpoints');
+      if (stored) {
+        try {
+          setpoints = JSON.parse(stored);
+        } catch (e) {
+          console.error("Gagal parse setpoints lama", e);
+        }
+      }
+
+      // Sinkronkan ke input form UI
+      document.getElementById('sp-ac-v-min').value = setpoints.ac_v_min;
+      document.getElementById('sp-ac-v-max').value = setpoints.ac_v_max;
+      document.getElementById('sp-ac-i-max').value = setpoints.ac_i_max;
+      document.getElementById('sp-ac-p-max').value = setpoints.ac_p_max;
+      document.getElementById('sp-dc-v-min').value = setpoints.dc_v_min;
+      document.getElementById('sp-dc-v-max').value = setpoints.dc_v_max;
+      document.getElementById('sp-dc-i-max').value = setpoints.dc_i_max;
+      document.getElementById('sp-dc-p-max').value = setpoints.dc_p_max;
+    }
+
+    // Simpan setpoint ke localStorage
+    function saveSetpoints() {
+      setpoints.ac_v_min = parseFloat(document.getElementById('sp-ac-v-min').value) || 0;
+      setpoints.ac_v_max = parseFloat(document.getElementById('sp-ac-v-max').value) || 0;
+      setpoints.ac_i_max = parseFloat(document.getElementById('sp-ac-i-max').value) || 0;
+      setpoints.ac_p_max = parseFloat(document.getElementById('sp-ac-p-max').value) || 0;
+      setpoints.dc_v_min = parseFloat(document.getElementById('sp-dc-v-min').value) || 0;
+      setpoints.dc_v_max = parseFloat(document.getElementById('sp-dc-v-max').value) || 0;
+      setpoints.dc_i_max = parseFloat(document.getElementById('sp-dc-i-max').value) || 0;
+      setpoints.dc_p_max = parseFloat(document.getElementById('sp-dc-p-max').value) || 0;
+
+      localStorage.setItem('pzem_setpoints', JSON.stringify(setpoints));
+      showToast('Set Point Berhasil Disimpan', 'Konfigurasi ambang batas alarm Anda telah diperbarui dan disimpan secara lokal.', 'success');
+
+      // Jalankan pengecekan ulang setelah konfigurasi diperbarui
+      resetAlertStates();
+    }
+
+    // Reset ke Setpoint Default
+    function resetSetpoints() {
+      setpoints = {
+        ac_v_min: 200,
+        ac_v_max: 240,
+        ac_i_max: 10,
+        ac_p_max: 2200,
+        dc_v_min: 10,
+        dc_v_max: 30,
+        dc_i_max: 5,
+        dc_p_max: 150
+      };
+
+      // Perbarui UI input form
+      document.getElementById('sp-ac-v-min').value = setpoints.ac_v_min;
+      document.getElementById('sp-ac-v-max').value = setpoints.ac_v_max;
+      document.getElementById('sp-ac-i-max').value = setpoints.ac_i_max;
+      document.getElementById('sp-ac-p-max').value = setpoints.ac_p_max;
+      document.getElementById('sp-dc-v-min').value = setpoints.dc_v_min;
+      document.getElementById('sp-dc-v-max').value = setpoints.dc_v_max;
+      document.getElementById('sp-dc-i-max').value = setpoints.dc_i_max;
+      document.getElementById('sp-dc-p-max').value = setpoints.dc_p_max;
+
+      localStorage.setItem('pzem_setpoints', JSON.stringify(setpoints));
+      showToast('Set Point Di-reset', 'Seluruh parameter dikembalikan ke nilai bawaan.', 'info');
+      resetAlertStates();
+    }
+
+    function resetAlertStates() {
+      Object.keys(activeAlerts).forEach(key => activeAlerts[key] = false);
+    }
+
+    // --- TAB SWITCHER LOGIC ---
+    function switchTab(tabId) {
+      // Sembunyikan semua tab content
+      document.getElementById('tab-content-dashboard').classList.add('hidden');
+      document.getElementById('tab-content-setpoint').classList.add('hidden');
+      document.getElementById('tab-content-logger').classList.add('hidden');
+
+      // Hilangkan gaya aktif dari seluruh tombol tab
+      document.getElementById('btn-dashboard-tab').className = "px-4 py-2 rounded-lg text-sm font-semibold transition text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100";
+      document.getElementById('btn-setpoint-tab').className = "px-4 py-2 rounded-lg text-sm font-semibold transition text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100";
+      document.getElementById('btn-logger-tab').className = "px-4 py-2 rounded-lg text-sm font-semibold transition text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100";
+
+      // Tampilkan tab yang sesuai dan atur tombol aktif
+      if (tabId === 'dashboard-tab') {
+        document.getElementById('tab-content-dashboard').classList.remove('hidden');
+        document.getElementById('btn-dashboard-tab').className = "px-4 py-2 rounded-lg text-sm font-semibold transition bg-indigo-600 text-white";
+      } else if (tabId === 'setpoint-tab') {
+        document.getElementById('tab-content-setpoint').classList.remove('hidden');
+        document.getElementById('btn-setpoint-tab').className = "px-4 py-2 rounded-lg text-sm font-semibold transition bg-indigo-600 text-white";
+      } else if (tabId === 'logger-tab') {
+        document.getElementById('tab-content-logger').classList.remove('hidden');
+        document.getElementById('btn-logger-tab').className = "px-4 py-2 rounded-lg text-sm font-semibold transition bg-indigo-600 text-white";
+      }
+    }
+
+    // --- KUSTOM NOTIFIKASI TOAST ---
+    function showToast(title, desc, type = 'info') {
+      const toastContainer = document.getElementById('toast-container');
+      const toast = document.createElement('div');
+
+      // Penentu skema warna berdasarkan tipe notifikasi
+      let bg = 'bg-white border-slate-200 text-slate-900 shadow-lg dark:bg-slate-800 dark:border-slate-700 dark:text-slate-100';
+      let icon = '<i class="fa-solid fa-circle-info text-blue-500"></i>';
+
+      if (type === 'danger') {
+        bg = 'bg-red-50 dark:bg-red-950/95 border-red-200 dark:border-red-800 text-red-900 dark:text-red-100 shadow-lg shadow-red-500/10 dark:shadow-red-950/40';
+        icon = '<i class="fa-solid fa-triangle-exclamation text-red-500 animate-bounce"></i>';
+      } else if (type === 'success') {
+        bg = 'bg-emerald-50 dark:bg-emerald-950/95 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-100 shadow-lg';
+        icon = '<i class="fa-solid fa-circle-check text-emerald-500"></i>';
+      }
+
+      toast.className = `p-4 rounded-xl border ${bg} flex gap-3 shadow-2xl transition duration-500 ease-in-out opacity-0 translate-y-2 pointer-events-auto`;
+      toast.innerHTML = `
+        <div class="text-xl mt-0.5">${icon}</div>
+        <div class="flex-1">
+          <h4 class="font-bold text-sm">${title}</h4>
+          <p class="text-xs text-slate-600 dark:text-slate-300 mt-0.5">${desc}</p>
+        </div>
+        <button onclick="this.parentElement.remove()" class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition h-fit"><i class="fa-solid fa-xmark"></i></button>
+      `;
+
+      toastContainer.appendChild(toast);
+
+      // Animasi masuk (Fade In + Slide Up)
+      setTimeout(() => {
+        toast.classList.remove('opacity-0', 'translate-y-2');
+      }, 50);
+
+      // Otomatis hapus toast setelah 6 detik
+      setTimeout(() => {
+        toast.classList.add('opacity-0', 'translate-y-2');
+        setTimeout(() => toast.remove(), 500);
+      }, 6000);
+    }
+
+    // ======================================================
+    // CUACA - OPEN METEO
+    // ======================================================
+
+    const weatherConfig = {
+      latitude: -8.801912602935541,
+      longitude: 115.16098867740588,
+      refreshInterval: 15 * 60 * 1000
+    };
+
+    let currentWeather = {
+      temperature: null,
+      cloudCover: null,
+      radiation: null
+    };
+
+    async function fetchWeather() {
+      const badge = document.getElementById('weather-status-badge');
+
+      const endpoint =
+        'https://api.open-meteo.com/v1/forecast' +
+        '?latitude=' + weatherConfig.latitude +
+        '&longitude=' + weatherConfig.longitude +
+        '&hourly=cloud_cover,temperature_2m,shortwave_radiation_instant' +
+        '&timezone=Asia%2FSingapore';
+
+      try {
+        badge.innerText = 'Memuat...';
+
+        const response = await fetch(endpoint);
+
+        if (!response.ok) {
+          throw new Error('HTTP ' + response.status);
+        }
+
+        const data = await response.json();
+
+        console.log('Open-Meteo Response:', data);
+
+        if (!data.hourly) {
+          throw new Error('Data hourly tidak tersedia');
+        }
+
+        const hourly = data.hourly;
+
+        const now = new Date();
+
+        const currentHour =
+          now.getFullYear() +
+          '-' +
+          String(now.getMonth() + 1).padStart(2, '0') +
+          '-' +
+          String(now.getDate()).padStart(2, '0') +
+          'T' +
+          String(now.getHours()).padStart(2, '0') +
+          ':00';
+
+        let currentIndex = hourly.time.indexOf(currentHour);
+
+        if (currentIndex === -1) {
+          currentIndex = 0;
+        }
+
+        const temperature = hourly.temperature_2m[currentIndex];
+        const cloudCover = hourly.cloud_cover[currentIndex];
+        const radiation = hourly.shortwave_radiation_instant[currentIndex];
+
+        currentWeather.temperature = temperature;
+        currentWeather.cloudCover = cloudCover;
+        currentWeather.radiation = radiation;
+
+        document.getElementById('weather-temp').innerText =
+          Number(temperature).toFixed(1);
+
+        document.getElementById('weather-cloud').innerText =
+          Number(cloudCover).toFixed(0);
+
+        document.getElementById('weather-radiation').innerText =
+          Number(radiation).toFixed(1);
+
+        document.getElementById('weather-last-update').innerText =
+          new Date().toLocaleString('id-ID');
+
+        badge.innerText = 'Online';
+
+        badge.className =
+          'px-2 py-0.5 text-xs font-semibold rounded-full ' +
+          'bg-emerald-500/10 text-emerald-600 ' +
+          'dark:text-emerald-400 border border-emerald-500/20';
+
+      } catch (error) {
+        console.error('Weather API Error:', error);
+
+        badge.innerText = 'Gagal Memuat';
+
+        badge.className =
+          'px-2 py-0.5 text-xs font-semibold rounded-full ' +
+          'bg-rose-500/10 text-rose-600 ' +
+          'dark:text-rose-400 border border-rose-500/20';
+
+        showToast(
+          'Weather API Error',
+          error.message,
+          'danger'
+        );
+      }
+    }
+
+    // Setup Charts
+    const maxDataPoints = 15;
+    const chartLabels = [];
+    const acVoltsData = [];
+    const dcVoltsData = [];
+    const acPowerData = [];
+    const dcPowerData = [];
+
+    // Chart Inisialisasi: Tegangan
+    const ctxV = document.getElementById('voltageChart').getContext('2d');
+    const voltageChart = new Chart(ctxV, {
+      type: 'line',
+      data: {
+        labels: chartLabels,
+        datasets: [
+          {
+            label: 'Tegangan AC (V)',
+            data: acVoltsData,
+            borderColor: '#f59e0b',
+            backgroundColor: 'rgba(245, 158, 11, 0.08)',
+            borderWidth: 2.5,
+            tension: 0.3,
+            fill: true
+          },
+          {
+            label: 'Tegangan DC (V)',
+            data: dcVoltsData,
+            borderColor: '#6366f1',
+            backgroundColor: 'rgba(99, 102, 241, 0.08)',
+            borderWidth: 2.5,
+            tension: 0.3,
+            fill: true
+          }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { labels: { font: { family: 'Plus Jakarta Sans', weight: 'bold' } } } },
+        scales: {
+          x: { grid: {}, ticks: {} },
+          y: { grid: {}, ticks: {} }
+        }
+      }
+    });
+
+    // Chart Inisialisasi: Daya
+    const ctxP = document.getElementById('powerChart').getContext('2d');
+    const powerChart = new Chart(ctxP, {
+      type: 'line',
+      data: {
+        labels: chartLabels,
+        datasets: [
+          {
+            label: 'Daya AC (W)',
+            data: acPowerData,
+            borderColor: '#f43f5e',
+            backgroundColor: 'rgba(244, 63, 94, 0.08)',
+            borderWidth: 2.5,
+            tension: 0.3,
+            fill: true
+          },
+          {
+            label: 'Daya DC (W)',
+            data: dcPowerData,
+            borderColor: '#10b981',
+            backgroundColor: 'rgba(16, 185, 129, 0.08)',
+            borderWidth: 2.5,
+            tension: 0.3,
+            fill: true
+          }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { labels: { font: { family: 'Plus Jakarta Sans', weight: 'bold' } } } },
+        scales: {
+          x: { grid: {}, ticks: {} },
+          y: { grid: {}, ticks: {} }
+        }
+      }
+    });
+
+    // Koneksi ke MQTT Broker
+    const clientId = 'mqttjs_pzem_web_' + Math.random().toString(16).substr(2, 8);
+    const options = {
+      clientId: clientId,
+      username: username,
+      password: password,
+      keepalive: 60,
+      clean: true,
+      protocol: 'wss'
+    };
+
+    const connectionUrl = `wss://${brokerHost}:${brokerPort}${path}`;
+    const client = mqtt.connect(connectionUrl, options);
+
+    client.on('connect', () => {
+      statusDot.className = "h-2.5 w-2.5 rounded-full bg-emerald-500";
+      statusText.innerText = "Terhubung";
+      statusText.className = "text-xs font-semibold text-emerald-600 dark:text-emerald-400";
+
+      console.log('Terhubung ke Broker MQTT via WSS!');
+      client.subscribe(topic, (err) => {
+        if (!err) {
+          console.log(`Berhasil subscribe ke topic: ${topic}`);
+          addLog("Sistem", `Berhasil tersambung & berlangganan pada topic: ${topic}`);
+        }
+      });
+    });
+
+    client.on('offline', () => {
+      statusDot.className = "h-2.5 w-2.5 rounded-full bg-red-500 animate-pulse";
+      statusText.innerText = "Terputus";
+      statusText.className = "text-xs font-semibold text-red-500";
+    });
+
+    client.on('error', (err) => {
+      console.error('MQTT Error: ', err);
+      statusDot.className = "h-2.5 w-2.5 rounded-full bg-red-500";
+      statusText.innerText = "Error Koneksi";
+      addLog("Error", err.message);
+    });
+
+    client.on('message', (receivedTopic, message) => {
+      const payloadString = message.toString();
+      const timeNow = new Date().toLocaleTimeString();
+      lastUpdate.innerText = timeNow;
+
+      addLog("Payload Masuk", payloadString);
+
+      try {
+        const data = JSON.parse(payloadString);
+        updateDashboard(data, timeNow);
+        handleDataLogging(data);
+      } catch (e) {
+        console.error("Gagal parse payload JSON: ", e);
+        addLog("Error Parser", "Format payload yang diterima bukan JSON yang valid.");
+      }
+    });
+
+    // Perbarui UI Dashboard, Grafik & Cek Set Point
+    function updateDashboard(data, timeStr) {
+      // 1. Data AC (PZEM-016)
+      if (data.ac_sensor) {
+        const ac = data.ac_sensor;
+        const acStatusBadge = document.getElementById('ac-status-badge');
+
+        if (ac.status === "online") {
+          acStatusBadge.innerText = "Online";
+          acStatusBadge.className = "px-2 py-0.5 text-xs font-semibold rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20";
+
+          document.getElementById('ac-v').innerText = ac.voltage !== undefined ? ac.voltage.toFixed(1) : "0.0";
+          document.getElementById('ac-i').innerText = ac.current !== undefined ? ac.current.toFixed(3) : "0.000";
+          document.getElementById('ac-p').innerText = ac.power !== undefined ? ac.power.toFixed(1) : "0.0";
+          document.getElementById('ac-e').innerText = ac.energy !== undefined ? ac.energy.toFixed(0) : "0";
+          document.getElementById('ac-f').innerText = ac.frequency !== undefined ? ac.frequency.toFixed(1) : "0.0";
+          document.getElementById('ac-pf').innerText = ac.pf !== undefined ? ac.pf.toFixed(2) : "0.00";
+
+          // --- EVALUASI SET POINT AC ---
+          // Tegangan AC
+          const cardAcV = document.getElementById('card-ac-v');
+          if (ac.voltage > setpoints.ac_v_max) {
+            cardAcV.classList.add('alert-active');
+            if (!activeAlerts.ac_v_max) {
+              showToast('TEGANGAN AC BERLEBIH!', `Terbaca ${ac.voltage.toFixed(1)}V (Batas Maksimal: ${setpoints.ac_v_max}V)`, 'danger');
+              activeAlerts.ac_v_max = true;
+            }
+          } else if (ac.voltage < setpoints.ac_v_min) {
+            cardAcV.classList.add('alert-active');
+            if (!activeAlerts.ac_v_min) {
+              showToast('TEGANGAN AC RENDAH!', `Terbaca ${ac.voltage.toFixed(1)}V (Batas Minimal: ${setpoints.ac_v_min}V)`, 'danger');
+              activeAlerts.ac_v_min = true;
+            }
+          } else {
+            cardAcV.classList.remove('alert-active');
+            activeAlerts.ac_v_max = false;
+            activeAlerts.ac_v_min = false;
+          }
+
+          // Arus AC
+          const cardAcI = document.getElementById('card-ac-i');
+          if (ac.current > setpoints.ac_i_max) {
+            cardAcI.classList.add('alert-active');
+            if (!activeAlerts.ac_i_max) {
+              showToast('ARUS AC OVER-CURRENT!', `Arus AC mencapai ${ac.current.toFixed(3)}A (Batas Maksimal: ${setpoints.ac_i_max}A)`, 'danger');
+              activeAlerts.ac_i_max = true;
+            }
+          } else {
+            cardAcI.classList.remove('alert-active');
+            activeAlerts.ac_i_max = false;
+          }
+
+          // Daya AC
+          const cardAcP = document.getElementById('card-ac-p');
+          if (ac.power > setpoints.ac_p_max) {
+            cardAcP.classList.add('alert-active');
+            if (!activeAlerts.ac_p_max) {
+              showToast('DAYA AC OVER-POWER!', `Daya AC mencapai ${ac.power.toFixed(1)}W (Batas Maksimal: ${setpoints.ac_p_max}W)`, 'danger');
+              activeAlerts.ac_p_max = true;
+            }
+          } else {
+            cardAcP.classList.remove('alert-active');
+            activeAlerts.ac_p_max = false;
+          }
+
+        } else {
+          acStatusBadge.innerText = "Offline";
+          acStatusBadge.className = "px-2 py-0.5 text-xs font-semibold rounded-full bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400";
+        }
+      }
+
+      // 2. Data DC (PZEM-017)
+      if (data.dc_sensor) {
+        const dc = data.dc_sensor;
+        const dcStatusBadge = document.getElementById('dc-status-badge');
+
+        if (dc.status === "online") {
+          dcStatusBadge.innerText = "Online";
+          dcStatusBadge.className = "px-2 py-0.5 text-xs font-semibold rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20";
+
+          document.getElementById('dc-v').innerText = dc.voltage !== undefined ? dc.voltage.toFixed(2) : "0.00";
+          document.getElementById('dc-i').innerText = dc.current !== undefined ? dc.current.toFixed(2) : "0.00";
+          document.getElementById('dc-p').innerText = dc.power !== undefined ? dc.power.toFixed(1) : "0.0";
+          document.getElementById('dc-e').innerText = dc.energy !== undefined ? dc.energy.toFixed(0) : "0";
+
+          // --- EVALUASI SET POINT DC ---
+          // Tegangan DC
+          const cardDcV = document.getElementById('card-dc-v');
+          if (dc.voltage > setpoints.dc_v_max) {
+            cardDcV.classList.add('alert-active');
+            if (!activeAlerts.dc_v_max) {
+              showToast('TEGANGAN DC OVER-VOLTAGE!', `Tegangan DC: ${dc.voltage.toFixed(2)}V (Maksimal: ${setpoints.dc_v_max}V)`, 'danger');
+              activeAlerts.dc_v_max = true;
+            }
+          } else if (dc.voltage < setpoints.dc_v_min) {
+            cardDcV.classList.add('alert-active');
+            if (!activeAlerts.dc_v_min) {
+              showToast('TEGANGAN DC UNDER-VOLTAGE!', `Tegangan DC: ${dc.voltage.toFixed(2)}V (Minimal: ${setpoints.dc_v_min}V)`, 'danger');
+              activeAlerts.dc_v_min = true;
+            }
+          } else {
+            cardDcV.classList.remove('alert-active');
+            activeAlerts.dc_v_max = false;
+            activeAlerts.dc_v_min = false;
+          }
+
+          // Arus DC
+          const cardDcI = document.getElementById('card-dc-i');
+          if (dc.current > setpoints.dc_i_max) {
+            cardDcI.classList.add('alert-active');
+            if (!activeAlerts.dc_i_max) {
+              showToast('ARUS DC OVER-CURRENT!', `Arus DC mencapai ${dc.current.toFixed(2)}A (Maksimal: ${setpoints.dc_i_max}A)`, 'danger');
+              activeAlerts.dc_i_max = true;
+            }
+          } else {
+            cardDcI.classList.remove('alert-active');
+            activeAlerts.dc_i_max = false;
+          }
+
+          // Daya DC
+          const cardDcP = document.getElementById('card-dc-p');
+          if (dc.power > setpoints.dc_p_max) {
+            cardDcP.classList.add('alert-active');
+            if (!activeAlerts.dc_p_max) {
+              showToast('DAYA DC OVER-POWER!', `Daya DC mencapai ${dc.power.toFixed(1)}W (Maksimal: ${setpoints.dc_p_max}W)`, 'danger');
+              activeAlerts.dc_p_max = true;
+            }
+          } else {
+            cardDcP.classList.remove('alert-active');
+            activeAlerts.dc_p_max = false;
+          }
+
+        } else {
+          dcStatusBadge.innerText = "Offline";
+          dcStatusBadge.className = "px-2 py-0.5 text-xs font-semibold rounded-full bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400";
+        }
+      }
+
+      // 3. Update Grafik Real-time
+      if (chartLabels.length >= maxDataPoints) {
+        chartLabels.shift();
+        acVoltsData.shift();
+        dcVoltsData.shift();
+        acPowerData.shift();
+        dcPowerData.shift();
+      }
+
+      chartLabels.push(timeStr);
+
+      const valAcV = (data.ac_sensor && data.ac_sensor.status === "online") ? data.ac_sensor.voltage : 0;
+      const valDcV = (data.dc_sensor && data.dc_sensor.status === "online") ? data.dc_sensor.voltage : 0;
+      const valAcP = (data.ac_sensor && data.ac_sensor.status === "online") ? data.ac_sensor.power : 0;
+      const valDcP = (data.dc_sensor && data.dc_sensor.status === "online") ? data.dc_sensor.power : 0;
+
+      acVoltsData.push(valAcV);
+      dcVoltsData.push(valDcV);
+      acPowerData.push(valAcP);
+      dcPowerData.push(valDcP);
+
+      voltageChart.update();
+      powerChart.update();
+    }
+
+    // --- LOGIKA DATA LOGGER & REKAM CSV ---
+    function handleDataLogging(data) {
+      const now = Date.now();
+      const intervalSelect = document.getElementById('log-interval');
+      const selectedInterval = parseInt(intervalSelect.value);
+
+      // Cek apakah jeda waktu terpenuhi berdasarkan pilihan interval
+      if (now - lastLoggedTimestamp >= selectedInterval) {
+        lastLoggedTimestamp = now;
+
+        const dateObj = new Date();
+        const formattedDate = dateObj.toLocaleDateString('id-ID') + ' ' + dateObj.toTimeString().split(' ')[0];
+
+        // Validasi payload sensor untuk dicatat ke database sementara
+        const isAcOk = data.ac_sensor && data.ac_sensor.status === "online";
+        const isDcOk = data.dc_sensor && data.dc_sensor.status === "online";
+
+        // Tentukan alarm log status
+        let logAlarmStatus = "NORMAL";
+        let hasActiveAlarm = Object.values(activeAlerts).includes(true);
+        if (hasActiveAlarm) {
+          logAlarmStatus = "ALARM AKTIF";
+        }
+
+        const logEntry = {
+          timestamp: formattedDate,
+
+          ac_v: isAcOk ? data.ac_sensor.voltage.toFixed(1) : "-",
+          ac_i: isAcOk ? data.ac_sensor.current.toFixed(3) : "-",
+          ac_p: isAcOk ? data.ac_sensor.power.toFixed(1) : "-",
+          ac_e: isAcOk ? data.ac_sensor.energy.toFixed(0) : "-",
+
+          dc_v: isDcOk ? data.dc_sensor.voltage.toFixed(2) : "-",
+          dc_i: isDcOk ? data.dc_sensor.current.toFixed(2) : "-",
+          dc_p: isDcOk ? data.dc_sensor.power.toFixed(1) : "-",
+          dc_e: isDcOk ? data.dc_sensor.energy.toFixed(0) : "-",
+
+          temperature:
+            currentWeather.temperature !== null
+              ? Number(currentWeather.temperature).toFixed(1)
+              : "-",
+
+          cloud_cover:
+            currentWeather.cloudCover !== null
+              ? Number(currentWeather.cloudCover).toFixed(0)
+              : "-",
+
+          radiation:
+            currentWeather.radiation !== null
+              ? Number(currentWeather.radiation).toFixed(1)
+              : "-",
+
+          alarm: logAlarmStatus
+        };
+
+        // Tambahkan ke array history (Maksimal 2000 baris agar browser tidak lag)
+        if (logHistory.length >= 2000) {
+          logHistory.shift();
+        }
+        logHistory.push(logEntry);
+
+        // Perbarui Data ke UI Tabel Logger
+        renderLoggerTable();
+      }
+    }
+
+    // Menggambar ulang data pada Tabel Log
+    function renderLoggerTable() {
+      const tableBody = document.getElementById('logger-table-body');
+      const logCountElement = document.getElementById('log-count');
+
+      logCountElement.innerText = logHistory.length;
+
+      if (logHistory.length === 0) {
+        tableBody.innerHTML = `
+          <tr>
+            <td colspan="10" class="px-4 py-8 text-center text-slate-400 dark:text-slate-500">// Belum ada data log yang disimpan. Menunggu interval perekaman...</td>
+          </tr>
+        `;
+        return;
+      }
+
+      tableBody.innerHTML = '';
+
+      // Render log dengan urutan data terbaru berada paling atas (reverse)
+      for (let i = logHistory.length - 1; i >= 0; i--) {
+        const item = logHistory[i];
+        const alarmClass = item.alarm === "NORMAL" ? "text-emerald-600 dark:text-emerald-400 font-semibold" : "text-rose-600 dark:text-rose-400 font-extrabold animate-pulse bg-rose-500/10 px-2 py-1 rounded";
+
+        const row = document.createElement('tr');
+        row.className = "hover:bg-slate-50 dark:hover:bg-slate-800/40 border-b border-slate-100 dark:border-slate-800/60";
+        row.innerHTML = `
+          <td class="px-4 py-2 text-slate-500 dark:text-slate-400 font-mono">${item.timestamp}</td>
+          <td class="px-4 py-2 font-mono text-amber-600 dark:text-amber-500/80">${item.ac_v}</td>
+          <td class="px-4 py-2 font-mono text-amber-600 dark:text-amber-500/80">${item.ac_i}</td>
+          <td class="px-4 py-2 font-mono text-amber-600 dark:text-amber-500/80">${item.ac_p}</td>
+          <td class="px-4 py-2 font-mono text-amber-600 dark:text-amber-500/80">${item.ac_e}</td>
+          <td class="px-4 py-2 font-mono text-indigo-600 dark:text-indigo-400/80">${item.dc_v}</td>
+          <td class="px-4 py-2 font-mono text-indigo-600 dark:text-indigo-400/80">${item.dc_i}</td>
+          <td class="px-4 py-2 font-mono text-indigo-600 dark:text-indigo-400/80">${item.dc_p}</td>
+          <td class="px-4 py-2 font-mono text-indigo-600 dark:text-indigo-400/80">
+  ${item.dc_e}
+</td>
+
+<td class="px-4 py-2 font-mono text-rose-600 dark:text-rose-400">
+  ${item.temperature}
+</td>
+
+<td class="px-4 py-2 font-mono text-slate-600 dark:text-slate-400">
+  ${item.cloud_cover}
+</td>
+
+<td class="px-4 py-2 font-mono text-amber-600 dark:text-amber-400">
+  ${item.radiation}
+</td>
+
+<td class="px-4 py-2 text-center">
+  <span class="${alarmClass}">
+    ${item.alarm}
+  </span>
+</td>
+        `;
+        tableBody.appendChild(row);
+      }
+    }
+
+    // Fungsi Ekspor ke CSV
+    function exportToCSV() {
+      if (logHistory.length === 0) {
+        showToast('Gagal Ekspor CSV', 'Tidak ada data log yang direkam untuk diekspor.', 'danger');
+        return;
+      }
+
+      // Definisikan Headers CSV
+      let csvContent = "data:text/csv;charset=utf-8,";
+      csvContent += "Timestamp,Tegangan AC (V),Arus AC (A),Daya AC (W),Energi AC (Wh),Tegangan DC (V),Arus DC (A),Daya DC (W),Energi DC (Wh),Suhu Udara (C),Tutupan Awan (%),Radiasi Matahari (W/m2),Status Alarm\r\n";
+
+      // Isi Konten Baris Log
+      logHistory.forEach(item => {
+        let row = `"${item.timestamp}","${item.ac_v}","${item.ac_i}","${item.ac_p}","${item.ac_e}","${item.dc_v}","${item.dc_i}","${item.dc_p}","${item.dc_e}","${item.temperature}","${item.cloud_cover}","${item.radiation}","${item.alarm}"`;
+        csvContent += row + "\r\n";
+      });
+
+      // Proses Unduhan
+      const encodedUri = encodeURI(csvContent);
+      const downloadAnchor = document.createElement("a");
+      const cleanFileName = "pzem_logger_" + Date.now() + ".csv";
+
+      downloadAnchor.setAttribute("href", encodedUri);
+      downloadAnchor.setAttribute("download", cleanFileName);
+      document.body.appendChild(downloadAnchor);
+
+      downloadAnchor.click();
+      document.body.removeChild(downloadAnchor);
+
+      showToast('Unduhan Berhasil!', `Data diekspor ke file ${cleanFileName}`, 'success');
+    }
+
+    // Bersihkan Tabel Logger
+    function clearLoggedTable() {
+      logHistory = [];
+      renderLoggerTable();
+      showToast('Logger Dibersihkan', 'Seluruh rekaman log di dalam memori web telah dihapus.', 'info');
+    }
+
+    // Fungsi Log Monitor MQTT Terminal
+    function addLog(tag, content) {
+      const timeStr = new Date().toLocaleTimeString();
+      const rawLogText = logContainer.innerText;
+
+      if (rawLogText.includes("// Menunggu payload data masuk")) {
+        logContainer.innerHTML = '';
+      }
+
+      const logElement = document.createElement('div');
+      logElement.className = "flex flex-col md:flex-row md:gap-2 border-b border-slate-900/60 pb-1";
+      logElement.innerHTML = `
+        <span class="text-slate-500 shrink-0">[${timeStr}]</span>
+        <span class="text-indigo-400 font-semibold shrink-0">${tag}:</span>
+        <span class="text-slate-300 break-all">${content}</span>
+      `;
+
+      logContainer.appendChild(logElement);
+      logContainer.scrollTop = logContainer.scrollHeight;
+    }
+
+    function clearLogs() {
+      logContainer.innerHTML = '<div class="text-slate-500">// Log dibersihkan. Menunggu data baru...</div>';
+    }
+
+    // Setup Awal Aplikasi Saat Di-load
+    window.onload = function () {
+      initTheme();
+      loadSetpoints();
+
+      fetchWeather();
+
+      setInterval(
+        fetchWeather,
+        weatherConfig.refreshInterval
+      );
+    };
+  </script>
+</body>
+
+</html>
