@@ -59,33 +59,39 @@
   <!-- Header -->
   <header
     class="border-b border-slate-200 bg-white/80 dark:border-slate-800 dark:bg-slate-900/80 backdrop-blur sticky top-0 z-40 transition-colors duration-300">
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-      <div class="flex items-center gap-3">
-        <div class="p-2 bg-indigo-600 rounded-lg text-white">
-          <i class="fa-solid fa-bolt text-xl animate-pulse"></i>
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3">
+      <div class="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+        <!-- kiri -->
+        <div class="flex items-center gap-3">
+          <div class="p-2 bg-indigo-600 rounded-lg text-white">
+            <i class="fa-solid fa-bolt text-xl animate-pulse"></i>
+          </div>
+          <div>
+            <h1 class="text-base sm:text-lg font-bold tracking-tight">MONITORING PLTS PNB</h1>
+            <p class="hidden sm:block text-xs text-slate-500 dark:text-slate-400">Penelitian DIPA Institusi 2026</p>
+          </div>
         </div>
-        <div>
-          <h1 class="text-lg font-bold tracking-tight">MONITORING PLTS PNB</h1>
-          <p class="text-xs text-slate-500 dark:text-slate-400">Penelitian DIPA Institusi 2026</p>
-        </div>
-      </div>
 
-      <!-- Kontrol & Status -->
-      <div class="flex items-center gap-3">
-        <!-- Pilihan Tema Terang / Redup -->
-        <button onclick="toggleTheme()" id="theme-toggle"
-          class="p-2 rounded-xl border border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-750 transition"
-          title="Ubah Tampilan">
-          <i id="theme-icon" class="fa-solid fa-moon mr-2 text-sm"></i><span id="theme-text"
-            class="text-xs font-semibold">Redup</span>
-        </button>
+        <!-- Kontrol & Status -->
+        <!-- kanan -->
+        <div class="flex items-center justify-between md:justify-end gap-3">
+          <!-- Pilihan Tema Terang / Redup -->
+          <button onclick="toggleTheme()" id="theme-toggle"
+            class="p-2 rounded-xl border border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-750 transition"
+            title="Ubah Tampilan">
+            <i id="theme-icon" class="fa-solid fa-moon mr-2 text-sm"></i>
+            <span id="theme-text" class="hidden md:inline text-xs font-semibold">
+              Redup
+            </span>
+          </button>
 
-        <!-- Status Koneksi -->
-        <div
-          class="flex items-center gap-2 bg-slate-100 border border-slate-200 dark:bg-slate-800/80 px-4 py-2 rounded-full dark:border-slate-700 transition-colors duration-300">
-          <span id="status-dot" class="h-2.5 w-2.5 rounded-full bg-yellow-500 animate-ping"></span>
-          <span id="status-text"
-            class="text-xs font-semibold text-slate-600 dark:text-slate-300">Menghubungkan...</span>
+          <!-- Status Koneksi -->
+          <div
+            class="flex items-center gap-2 bg-slate-100 border border-slate-200 dark:bg-slate-800/80 px-4 py-2 rounded-full dark:border-slate-700 transition-colors duration-300">
+            <span id="status-dot" class="h-2.5 w-2.5 rounded-full bg-yellow-500 animate-ping"></span>
+            <span id="status-text"
+              class="text-xs font-semibold text-slate-600 dark:text-slate-300">Menghubungkan...</span>
+          </div>
         </div>
       </div>
     </div>
